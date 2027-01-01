@@ -3,6 +3,10 @@ package containerd
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 
@@ -123,12 +127,32 @@ func (t *tagService) Untag(ctx context.Context, tag string) error {
 	return distribution.ErrUnsupported
 }
 
-// All should return all tags associated with the repository but discovery operations are not supported for simplicity.
+// All returns all tags of the repository in the containerd image store in lexical order, which pagination relies on.
+// If there are none, distribution.ErrRepositoryUnknown will be returned.
 func (t *tagService) All(ctx context.Context) ([]string, error) {
-	return nil, distribution.ErrUnsupported
+	prefix := t.canonicalRepo.Name() + ":"
+	// The tag pattern leaves out images referenced by digest.
+	pattern := "^" + regexp.QuoteMeta(prefix) + reference.TagRegexp.String() + "$"
+	imgs, err := t.client.ImageService().List(ctx, "name~="+strconv.Quote(pattern))
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list images of repository '%s' in containerd image store: %w", t.canonicalRepo.Name(), err,
+		)
+	}
+	if len(imgs) == 0 {
+		return nil, distribution.ErrRepositoryUnknown{Name: t.canonicalRepo.Name()}
+	}
+
+	tags := make([]string, 0, len(imgs))
+	for _, img := range imgs {
+		tags = append(tags, strings.TrimPrefix(img.Name, prefix))
+	}
+	slices.Sort(tags)
+
+	return tags, nil
 }
 
-// Lookup should find tags associated with a descriptor but discovery operations are not supported for simplicity.
+// Lookup should find tags associated with a descriptor but it's not supported for simplicity.
 func (t *tagService) Lookup(ctx context.Context, desc distribution.Descriptor) ([]string, error) {
 	return nil, distribution.ErrUnsupported
 }
