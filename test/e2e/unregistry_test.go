@@ -18,6 +18,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/regclient/regclient"
 	"github.com/regclient/regclient/config"
+	"github.com/regclient/regclient/scheme"
+	"github.com/regclient/regclient/types/errs"
 	"github.com/regclient/regclient/types/ref"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -391,6 +393,55 @@ func TestUnregistryPushPull(t *testing.T) {
 		// Pull the image back from unregistry using the full path with external prefix.
 		require.NoError(t, pullImage(ctx, localCli, registryImage, image.PullOptions{}),
 			"Failed to pull image '%s' from unregistry", registryImage)
+	})
+
+	t.Run("list tags", func(t *testing.T) {
+		t.Parallel()
+
+		// The dot in the name checks that it's matched literally, as "list-tags" is a different repository.
+		repo := registryAddr + "/e2e/list.tags"
+		pushed := []string{
+			repo + ":v2", repo + ":v1.10", repo + ":latest",
+			registryAddr + "/e2e/list-tags:other", repo + "/nested:other",
+		}
+		t.Cleanup(func() {
+			for _, img := range pushed {
+				_, err := remoteCli.ImageRemove(
+					ctx, strings.TrimPrefix(img, registryAddr+"/"), image.RemoveOptions{PruneChildren: true},
+				)
+				if !client.IsErrNotFound(err) {
+					assert.NoError(t, err)
+				}
+			}
+		})
+
+		for _, img := range pushed {
+			rc, err := newRegClient(img)
+			require.NoError(t, err, "Failed to create regclient for registry image '%s'", img)
+			defer rc.Close(ctx)
+			require.NoError(
+				t, rc.pushTarballImage(ctx, filepath.Join("images", "busybox:1.36.1-musl-amd64_oci.tar")),
+				"Failed to push image '%s' to unregistry", img,
+			)
+		}
+
+		rc, err := newRegClient(repo)
+		require.NoError(t, err)
+		defer rc.Close(ctx)
+
+		tags, err := rc.TagList(ctx, rc.Ref)
+		require.NoError(t, err, "Failed to list tags")
+		assert.Equal(t, []string{"latest", "v1.10", "v2"}, tags.Tags)
+
+		tags, err = rc.TagList(ctx, rc.Ref, scheme.WithTagLimit(1), scheme.WithTagLast("latest"))
+		require.NoError(t, err, "Failed to list a page of tags")
+		assert.Equal(t, []string{"v1.10"}, tags.Tags)
+
+		unknown, err := newRegClient(registryAddr + "/e2e/unknown")
+		require.NoError(t, err)
+		defer unknown.Close(ctx)
+		_, err = unknown.TagList(ctx, unknown.Ref)
+		assert.ErrorIs(t, err, errs.ErrNotFound, "Listing tags of an unknown repository should fail with 'not found'")
 	})
 
 	tarballImageTests := []struct {
