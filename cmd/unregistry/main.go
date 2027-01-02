@@ -37,6 +37,8 @@ Key use cases:
 			bindEnvToFlag(cmd, "log-level", "UNREGISTRY_LOG_LEVEL")
 			bindEnvToFlag(cmd, "namespace", "UNREGISTRY_CONTAINERD_NAMESPACE")
 			bindEnvToFlag(cmd, "sock", "UNREGISTRY_CONTAINERD_SOCK")
+			bindEnvToFlag(cmd, "webhook-url", "UNREGISTRY_WEBHOOK_URL")
+			bindEnvToFlag(cmd, "webhook-secret", "UNREGISTRY_WEBHOOK_SECRET")
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(cfg)
@@ -53,6 +55,10 @@ Key use cases:
 		"Containerd namespace to use for image storage")
 	cmd.Flags().StringVarP(&cfg.ContainerdSock, "sock", "s", "/run/containerd/containerd.sock",
 		"Path to containerd socket file")
+	cmd.Flags().StringVar(&cfg.WebhookURL, "webhook-url", "",
+		"URL to send a CloudEvents message to for every pushed tag")
+	cmd.Flags().StringVar(&cfg.WebhookSecret, "webhook-secret", "",
+		"Secret to send in the X-Webhook-Secret header to the webhook URL")
 
 	if err := cmd.Execute(); err != nil {
 		logrus.WithError(err).Fatal("Registry server failed.")

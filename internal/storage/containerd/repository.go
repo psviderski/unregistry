@@ -6,6 +6,7 @@ import (
 	"github.com/containerd/containerd/v2/client"
 	"github.com/distribution/distribution/v3"
 	"github.com/distribution/reference"
+	"github.com/psviderski/unregistry/internal/webhook"
 )
 
 // repository implements distribution.Repository backed by the containerd content and image stores.
@@ -13,11 +14,12 @@ type repository struct {
 	client    *client.Client
 	name      reference.Named
 	blobStore *blobStore
+	webhook   *webhook.Webhook
 }
 
 var _ distribution.Repository = &repository{}
 
-func newRepository(client *client.Client, name reference.Named) *repository {
+func newRepository(client *client.Client, name reference.Named, hook *webhook.Webhook) *repository {
 	return &repository{
 		client: client,
 		name:   name,
@@ -25,6 +27,7 @@ func newRepository(client *client.Client, name reference.Named) *repository {
 			client: client,
 			repo:   name,
 		},
+		webhook: hook,
 	}
 }
 
@@ -55,5 +58,6 @@ func (r *repository) Tags(_ context.Context) distribution.TagService {
 	return &tagService{
 		client:        r.client,
 		canonicalRepo: canonicalRepo,
+		webhook:       r.webhook,
 	}
 }

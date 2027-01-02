@@ -11,6 +11,7 @@ import (
 	// Register filesystem storage driver.
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/filesystem"
 	"github.com/psviderski/unregistry/internal/storage/containerd"
+	"github.com/psviderski/unregistry/internal/webhook"
 	"github.com/sirupsen/logrus"
 )
 
@@ -38,6 +39,18 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		return nil, fmt.Errorf("invalid log formatter: '%s'; expected 'json' or 'text'", cfg.LogFormatter)
 	}
 
+	options := configuration.Parameters{
+		"namespace": cfg.ContainerdNamespace,
+		"sock":      cfg.ContainerdSock,
+	}
+	if cfg.WebhookURL != "" {
+		hook, err := webhook.New(cfg.WebhookURL, cfg.WebhookSecret)
+		if err != nil {
+			return nil, err
+		}
+		options["webhook"] = hook
+	}
+
 	distConfig := &configuration.Configuration{
 		Storage: configuration.Storage{
 			"filesystem": configuration.Parameters{
@@ -52,11 +65,8 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		Middleware: map[string][]configuration.Middleware{
 			"registry": {
 				{
-					Name: containerd.MiddlewareName,
-					Options: configuration.Parameters{
-						"namespace": cfg.ContainerdNamespace,
-						"sock":      cfg.ContainerdSock,
-					},
+					Name:    containerd.MiddlewareName,
+					Options: options,
 				},
 			},
 		},

@@ -12,4 +12,8 @@ type Config struct {
 	LogLevel string
 	// LogFormatter to use for the logs. Either "text" or "json".
 	LogFormatter string
+	// WebhookURL receives a CloudEvents message for every pushed tag. Empty disables it.
+	WebhookURL string
+	// WebhookSecret is sent to WebhookURL in the X-Webhook-Secret header unless it's empty.
+	WebhookSecret string
 }
