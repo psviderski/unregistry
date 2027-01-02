@@ -275,6 +275,44 @@ docker tag myapp:latest localhost:5000/myapp:latest
 docker push localhost:5000/myapp:latest
 ```
 
+### Webhook for pushed images
+
+Unregistry can tell another service about every tag that's pushed, for example to deploy it. Set the address, and optionally
+a secret that's sent in the `X-Webhook-Secret` header:
+
+```shell
+docker run -d -p 5000:5000 --name unregistry \
+  -v /run/containerd/containerd.sock:/run/containerd/containerd.sock \
+  -e UNREGISTRY_WEBHOOK_URL=https://example.com/webhook \
+  -e UNREGISTRY_WEBHOOK_SECRET=secret \
+  ghcr.io/psviderski/unregistry
+```
+
+It's a `POST` request with a [CloudEvents](https://cloudevents.io) message:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "6f0a7c0e-6f5e-4a3c-9a52-0d1f3b7f7f0e",
+  "type": "container.image.push",
+  "source": "https://registry.example.com",
+  "subject": "team/myapp:1.2.3",
+  "time": "2027-01-02T11:00:00Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "registry": "registry.example.com",
+    "repository": "team/myapp",
+    "tag": "1.2.3",
+    "digest": "sha256:..."
+  }
+}
+```
+
+The names are the ones the image has in containerd. An image pushed as `localhost:5000/myapp:1.2.3` is stored as
+`docker.io/library/myapp:1.2.3`, so the message has `docker.io` and `library/myapp`.
+
+[Argo CD Image Updater](https://argocd-image-updater.readthedocs.io) understands it as the `cloudevents` type.
+
 ### Custom SSH options
 
 Need custom SSH settings? Use the standard SSH config file, or pass a specific config with `-F`:

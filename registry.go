@@ -11,6 +11,7 @@ import (
 	// Register filesystem storage driver.
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/filesystem"
 	"github.com/psviderski/unregistry/internal/storage/containerd"
+	"github.com/psviderski/unregistry/internal/webhook"
 	"github.com/sirupsen/logrus"
 )
 
@@ -18,6 +19,8 @@ import (
 type Registry struct {
 	app    *handlers.App
 	server *http.Server
+	// webhook is nil if not configured.
+	webhook *webhook.Webhook
 }
 
 // NewRegistry creates a new registry from the given configuration.
@@ -38,6 +41,19 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		return nil, fmt.Errorf("invalid log formatter: '%s'; expected 'json' or 'text'", cfg.LogFormatter)
 	}
 
+	options := configuration.Parameters{
+		"namespace": cfg.ContainerdNamespace,
+		"sock":      cfg.ContainerdSock,
+	}
+	var hook *webhook.Webhook
+	if cfg.WebhookURL != "" {
+		hook, err = webhook.New(cfg.WebhookURL, cfg.WebhookSecret)
+		if err != nil {
+			return nil, err
+		}
+		options["webhook"] = hook
+	}
+
 	distConfig := &configuration.Configuration{
 		Storage: configuration.Storage{
 			"filesystem": configuration.Parameters{
@@ -52,11 +68,8 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		Middleware: map[string][]configuration.Middleware{
 			"registry": {
 				{
-					Name: containerd.MiddlewareName,
-					Options: configuration.Parameters{
-						"namespace": cfg.ContainerdNamespace,
-						"sock":      cfg.ContainerdSock,
-					},
+					Name:    containerd.MiddlewareName,
+					Options: options,
 				},
 			},
 		},
@@ -68,8 +81,9 @@ func NewRegistry(cfg Config) (*Registry, error) {
 	}
 
 	return &Registry{
-		app:    app,
-		server: server,
+		app:     app,
+		server:  server,
+		webhook: hook,
 	}, nil
 }
 
@@ -87,6 +101,9 @@ func (r *Registry) Shutdown(ctx context.Context) error {
 	err := r.server.Shutdown(ctx)
 	if appErr := r.app.Shutdown(); appErr != nil {
 		err = errors.Join(err, appErr)
+	}
+	if r.webhook != nil {
+		err = errors.Join(err, r.webhook.Shutdown(ctx))
 	}
 	return err
 }

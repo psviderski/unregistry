@@ -11,6 +11,7 @@ import (
 	"github.com/containerd/errdefs"
 	"github.com/distribution/distribution/v3"
 	"github.com/distribution/reference"
+	"github.com/psviderski/unregistry/internal/webhook"
 )
 
 // tagService implements distribution.TagService backed by the containerd image store.
@@ -19,6 +20,8 @@ type tagService struct {
 	// canonicalRepo is the repository reference in a normalized form, the way containerd image store expects it,
 	// for example, "docker.io/library/ubuntu"
 	canonicalRepo reference.Named
+	// webhook is told about pushed tags unless it's nil.
+	webhook *webhook.Webhook
 }
 
 // Get retrieves an image descriptor by its tag from the containerd image store.
@@ -112,6 +115,10 @@ func (t *tagService) Tag(ctx context.Context, tag string, desc distribution.Desc
 		log.Debug("Updated existing image in containerd image store.")
 	} else {
 		log.Debug("Created new image in containerd image store.")
+	}
+
+	if t.webhook != nil {
+		t.webhook.Pushed(ref, desc.Digest)
 	}
 
 	return nil

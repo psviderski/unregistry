@@ -8,6 +8,7 @@ import (
 	"github.com/distribution/distribution/v3"
 	middleware "github.com/distribution/distribution/v3/registry/middleware/registry"
 	storagedriver "github.com/distribution/distribution/v3/registry/storage/driver"
+	"github.com/psviderski/unregistry/internal/webhook"
 )
 
 const MiddlewareName = "containerd"
@@ -35,10 +36,13 @@ func registryMiddleware(
 		return nil, fmt.Errorf("containerd namespace is required")
 	}
 
+	// Optional, nil if not set.
+	hook, _ := options["webhook"].(*webhook.Webhook)
+
 	cli, err := client.New(sock, client.WithDefaultNamespace(namespace))
 	if err != nil {
 		return nil, fmt.Errorf("create containerd client: %w", err)
 	}
 
-	return &registry{client: cli}, nil
+	return &registry{client: cli, webhook: hook}, nil
 }

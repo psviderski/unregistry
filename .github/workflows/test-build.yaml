@@ -29,6 +29,9 @@ jobs:
         with:
           go-version: "1.24"
 
+      - name: Unit tests
+        run: go test ./...
+
       - name: Install Go test dependencies
         run: go mod tidy
         working-directory: test
