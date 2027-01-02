@@ -158,18 +158,51 @@ func TestQueue(t *testing.T) {
 		w.Pushed(ref.(reference.NamedTagged), digest.FromString("manifest"))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if err := w.Shutdown(ctx); err == nil {
+	done := make(chan error, 1)
+	go func() { done <- w.Shutdown(context.Background()) }()
+	select {
+	case <-done:
 		t.Error("shutdown didn't wait for the queued messages")
+	case <-time.After(50 * time.Millisecond):
 	}
 
 	close(release)
-	if err := w.Shutdown(context.Background()); err != nil {
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	if n := len(got); n < queueSize || n > queueSize+1 {
 		t.Errorf("got %d messages, want the %d that fit in the queue", n, queueSize)
+	}
+}
+
+func TestShutdownStops(t *testing.T) {
+	w, err := New("http://example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := w.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-w.stop:
+	default:
+		t.Error("the sender wasn't told to stop")
+	}
+}
+
+func TestShutdownDeadline(t *testing.T) {
+	release := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer s.Close()
+	defer close(release)
+
+	w := push(t, s.URL, "", "app:latest")
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := w.Shutdown(ctx); err == nil {
+		t.Error("shutdown reported success with a message still unsent")
 	}
 }
 

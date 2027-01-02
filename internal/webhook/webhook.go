@@ -35,7 +35,9 @@ type Webhook struct {
 	retryDelay time.Duration
 	queue      chan delivery
 	// pending counts the messages that are queued or being sent.
-	pending sync.WaitGroup
+	pending  sync.WaitGroup
+	stop     chan struct{}
+	stopOnce sync.Once
 }
 
 type delivery struct {
@@ -78,6 +80,7 @@ func New(address, secret string) (*Webhook, error) {
 		},
 		retryDelay: time.Second,
 		queue:      make(chan delivery, queueSize),
+		stop:       make(chan struct{}),
 	}
 	go w.run()
 	return w, nil
@@ -112,8 +115,10 @@ func (w *Webhook) Pushed(ref reference.NamedTagged, dgst digest.Digest) {
 	}
 }
 
-// Shutdown waits until the queued messages are sent or the context is done.
+// Shutdown waits until the queued messages are sent or the context is done, and then stops sending.
 func (w *Webhook) Shutdown(ctx context.Context) error {
+	defer w.stopOnce.Do(func() { close(w.stop) })
+
 	sent := make(chan struct{})
 	go func() {
 		w.pending.Wait()
@@ -127,9 +132,16 @@ func (w *Webhook) Shutdown(ctx context.Context) error {
 	}
 }
 
-// run sends the queued messages one by one.
+// run sends the queued messages one by one until the webhook is shut down.
 func (w *Webhook) run() {
-	for d := range w.queue {
+	for {
+		var d delivery
+		select {
+		case d = <-w.queue:
+		case <-w.stop:
+			return
+		}
+
 		log := logrus.WithField("image", d.image)
 		if err := w.send(d.event); err != nil {
 			log.WithError(err).Error("Failed to send webhook about pushed image.")
