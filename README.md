@@ -296,17 +296,20 @@ It's a `POST` request with a [CloudEvents](https://cloudevents.io) message:
   "id": "6f0a7c0e-6f5e-4a3c-9a52-0d1f3b7f7f0e",
   "type": "container.image.push",
   "source": "https://registry.example.com",
-  "subject": "myapp:1.2.3",
+  "subject": "team/myapp:1.2.3",
   "time": "2027-01-02T11:00:00Z",
   "datacontenttype": "application/json",
   "data": {
     "registry": "registry.example.com",
-    "repository": "myapp",
+    "repository": "team/myapp",
     "tag": "1.2.3",
     "digest": "sha256:..."
   }
 }
 ```
+
+The names are the ones the image has in containerd. An image pushed as `localhost:5000/myapp:1.2.3` is stored as
+`docker.io/library/myapp:1.2.3`, so the message has `docker.io` and `library/myapp`.
 
 [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io) understands it as the `cloudevents` type.
 

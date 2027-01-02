@@ -19,6 +19,8 @@ import (
 type Registry struct {
 	app    *handlers.App
 	server *http.Server
+	// webhook is nil if not configured.
+	webhook *webhook.Webhook
 }
 
 // NewRegistry creates a new registry from the given configuration.
@@ -43,8 +45,9 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		"namespace": cfg.ContainerdNamespace,
 		"sock":      cfg.ContainerdSock,
 	}
+	var hook *webhook.Webhook
 	if cfg.WebhookURL != "" {
-		hook, err := webhook.New(cfg.WebhookURL, cfg.WebhookSecret)
+		hook, err = webhook.New(cfg.WebhookURL, cfg.WebhookSecret)
 		if err != nil {
 			return nil, err
 		}
@@ -78,8 +81,9 @@ func NewRegistry(cfg Config) (*Registry, error) {
 	}
 
 	return &Registry{
-		app:    app,
-		server: server,
+		app:     app,
+		server:  server,
+		webhook: hook,
 	}, nil
 }
 
@@ -97,6 +101,9 @@ func (r *Registry) Shutdown(ctx context.Context) error {
 	err := r.server.Shutdown(ctx)
 	if appErr := r.app.Shutdown(); appErr != nil {
 		err = errors.Join(err, appErr)
+	}
+	if r.webhook != nil {
+		err = errors.Join(err, r.webhook.Shutdown(ctx))
 	}
 	return err
 }

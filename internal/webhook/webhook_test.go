@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -36,7 +37,7 @@ func receiver(t *testing.T, statuses ...int) (string, chan request) {
 	return s.URL, got
 }
 
-func push(t *testing.T, address, secret, image string) {
+func push(t *testing.T, address, secret, image string) *Webhook {
 	t.Helper()
 	w, err := New(address, secret)
 	if err != nil {
@@ -48,6 +49,7 @@ func push(t *testing.T, address, secret, image string) {
 		t.Fatal(err)
 	}
 	w.Pushed(named.(reference.NamedTagged), digest.FromString("manifest"))
+	return w
 }
 
 func next(t *testing.T, got chan request) request {
@@ -119,6 +121,55 @@ func TestPushedGivesUp(t *testing.T) {
 	case <-got:
 		t.Error("tried again after being refused")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestPushedIgnoresRedirects(t *testing.T) {
+	other, leaked := receiver(t)
+	asked := make(chan struct{}, 10)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other, http.StatusTemporaryRedirect)
+		asked <- struct{}{}
+	}))
+	defer s.Close()
+
+	w := push(t, s.URL, "s3cret", "app:latest")
+	if err := w.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || len(leaked) != 0 {
+		t.Errorf("got %d requests and %d followed redirects, want 1 and 0", len(asked), len(leaked))
+	}
+}
+
+func TestQueue(t *testing.T) {
+	release := make(chan struct{})
+	got := make(chan struct{}, 2*queueSize)
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+		got <- struct{}{}
+	}))
+	defer s.Close()
+
+	w := push(t, s.URL, "", "app:latest")
+	ref, _ := reference.ParseNormalizedNamed("app:latest")
+	// The first message is being sent or still queued, so at most one more than the queue holds gets through.
+	for range queueSize + 10 {
+		w.Pushed(ref.(reference.NamedTagged), digest.FromString("manifest"))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := w.Shutdown(ctx); err == nil {
+		t.Error("shutdown didn't wait for the queued messages")
+	}
+
+	close(release)
+	if err := w.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(got); n < queueSize || n > queueSize+1 {
+		t.Errorf("got %d messages, want the %d that fit in the queue", n, queueSize)
 	}
 }
 

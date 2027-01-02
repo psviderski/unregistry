@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/distribution/reference"
@@ -21,6 +22,7 @@ const (
 	eventType = "container.image.push"
 	attempts  = 5
 	timeout   = 10 * time.Second
+	queueSize = 100
 )
 
 // Webhook sends a CloudEvents message in the structured JSON format for every pushed tag.
@@ -31,6 +33,14 @@ type Webhook struct {
 	client *http.Client
 	// retryDelay is the pause after the first failed attempt. It doubles after each one that follows.
 	retryDelay time.Duration
+	queue      chan delivery
+	// pending counts the messages that are queued or being sent.
+	pending sync.WaitGroup
+}
+
+type delivery struct {
+	image string
+	event event
 }
 
 type event struct {
@@ -58,15 +68,23 @@ func New(address, secret string) (*Webhook, error) {
 		// The address is left out of the error as it may contain credentials.
 		return nil, errors.New("webhook URL must be a valid http or https URL")
 	}
-	return &Webhook{
-		url:        address,
-		secret:     secret,
-		client:     &http.Client{Timeout: timeout},
+	w := &Webhook{
+		url:    address,
+		secret: secret,
+		client: &http.Client{
+			Timeout: timeout,
+			// The secret is only for the configured address, and a redirect would take it elsewhere.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		retryDelay: time.Second,
-	}, nil
+		queue:      make(chan delivery, queueSize),
+	}
+	go w.run()
+	return w, nil
 }
 
-// Pushed sends the message about a pushed tag in the background, so the push neither waits for it nor fails with it.
+// Pushed queues the message about a pushed tag, so the push neither waits for it nor fails with it. If the receiver is so
+// far behind that the queue is full, the message is dropped.
 func (w *Webhook) Pushed(ref reference.NamedTagged, dgst digest.Digest) {
 	registry, repo := reference.Domain(ref), reference.Path(ref)
 	e := event{
@@ -85,18 +103,45 @@ func (w *Webhook) Pushed(ref reference.NamedTagged, dgst digest.Digest) {
 		},
 	}
 
+	w.pending.Add(1)
+	select {
+	case w.queue <- delivery{image: ref.String(), event: e}:
+	default:
+		w.pending.Done()
+		logrus.WithField("image", ref.String()).Error("Dropped webhook about pushed image as too many are waiting.")
+	}
+}
+
+// Shutdown waits until the queued messages are sent or the context is done.
+func (w *Webhook) Shutdown(ctx context.Context) error {
+	sent := make(chan struct{})
 	go func() {
-		log := logrus.WithField("image", ref.String())
-		if err := w.send(context.Background(), e); err != nil {
-			log.WithError(err).Error("Failed to send webhook about pushed image.")
-			return
-		}
-		log.Debug("Sent webhook about pushed image.")
+		w.pending.Wait()
+		close(sent)
 	}()
+	select {
+	case <-sent:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("send queued webhooks: %w", ctx.Err())
+	}
+}
+
+// run sends the queued messages one by one.
+func (w *Webhook) run() {
+	for d := range w.queue {
+		log := logrus.WithField("image", d.image)
+		if err := w.send(d.event); err != nil {
+			log.WithError(err).Error("Failed to send webhook about pushed image.")
+		} else {
+			log.Debug("Sent webhook about pushed image.")
+		}
+		w.pending.Done()
+	}
 }
 
 // send posts the event, trying again if the receiver can't be reached or fails.
-func (w *Webhook) send(ctx context.Context, e event) error {
+func (w *Webhook) send(e event) error {
 	body, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
@@ -104,7 +149,7 @@ func (w *Webhook) send(ctx context.Context, e event) error {
 
 	delay := w.retryDelay
 	for attempt := 1; ; attempt++ {
-		retry, err := w.post(ctx, body)
+		retry, err := w.post(body)
 		if err == nil || !retry || attempt == attempts {
 			return err
 		}
@@ -113,8 +158,8 @@ func (w *Webhook) send(ctx context.Context, e event) error {
 	}
 }
 
-func (w *Webhook) post(ctx context.Context, body []byte) (retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
+func (w *Webhook) post(body []byte) (retry bool, err error) {
+	req, err := http.NewRequest(http.MethodPost, w.url, bytes.NewReader(body))
 	if err != nil {
 		return false, errors.New("create request")
 	}
